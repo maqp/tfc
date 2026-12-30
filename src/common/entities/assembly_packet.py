@@ -3,26 +3,37 @@
 
 """
 TFC - Onion-routed, endpoint secure messaging system
-Copyright (C) 2013-2026  Markus Ottela
+Copyright (C) 2013-2027  Markus Ottela
 
 This file is part of TFC.
+
 TFC is free software: you can redistribute it and/or modify it under the terms
 of the GNU General Public License as published by the Free Software Foundation,
-either version 3 of the License, or (at your option) any later version. TFC is
-distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
-even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
-See the GNU General Public License for more details. You should have received a
-copy of the GNU General Public License along with TFC. If not, see
-<https://www.gnu.org/licenses/>.
+either version 3 of the License, or (at your option) any later version.
+
+TFC is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
+without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR
+PURPOSE. See the GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with TFC. If not, see <https://www.gnu.org/licenses/>.
 """
 
-from typing import Any, ClassVar
+from typing import ClassVar
 
-from src.common.entities.assembly_packet_headers import (COMMAND_PAYLOAD_HEADERS, CONTACT_ASSEMBLY_PACKET_HEADERS,
-                                                         SHORT_PAYLOAD_HEADERS, FIRST_OF_LONG_HEADERS,
-                                                         APPEND_OF_LONG_HEADERS, END_OF_LONG_HEADERS, CANCEL_HEADERS,
-                                                         NOISE_HEADERS, MESSAGE_PAYLOAD_HEADERS, FILE_PAYLOAD_HEADERS)
-from src.common.exceptions import CriticalError
+from src.common.entities.assembly_packet_headers import (
+    APPEND_OF_LONG_HEADERS,
+    CANCEL_HEADERS,
+    COMMAND_PAYLOAD_HEADERS,
+    CONTACT_ASSEMBLY_PACKET_HEADERS,
+    END_OF_LONG_HEADERS,
+    FILE_PAYLOAD_HEADERS,
+    FIRST_OF_LONG_HEADERS,
+    MESSAGE_PAYLOAD_HEADERS,
+    NOISE_HEADERS,
+    SHORT_PAYLOAD_HEADERS,
+)
+from src.common.exceptions import CriticalError, ValidationError
 from src.common.statics import AsmPacket, CompoundFieldLength, FieldLength, Origin
 from src.common.utils.strings import separate_header
 from src.common.utils.validators import validate_bytes
@@ -45,8 +56,8 @@ class AssemblyPacket:
     @staticmethod
     def _parse_header(assembly_packet: bytes) -> AsmPacket:
         """Validate assembly packet and return its header enum."""
-        validate_bytes(assembly_packet, is_length=CompoundFieldLength.ASSEMBLY_PACKET_PT.value)
-        header_bytes, _ = separate_header(assembly_packet, header_length=FieldLength.ASSEMBLY_PACKET_HEADER.value)
+        validate_bytes(assembly_packet, is_length=CompoundFieldLength.ASSEMBLY_PACKET_PT)
+        header_bytes, _ = separate_header(assembly_packet, header_length=FieldLength.ASSEMBLY_PACKET_HEADER)
         try:
             return AsmPacket(header_bytes)
         except ValueError:
@@ -55,7 +66,7 @@ class AssemblyPacket:
     @classmethod
     def from_bytes(cls, assembly_packet: bytes) -> 'AssemblyPacket':
         """Create the correct concrete packet subclass for `assembly_packet`."""
-        header      = cls._parse_header(assembly_packet)
+        header = cls._parse_header(assembly_packet)
         packet_type: type[AssemblyPacket]
         if header in FILE_PAYLOAD_HEADERS:
             packet_type = FileAssemblyPacket
@@ -65,17 +76,17 @@ class AssemblyPacket:
             packet_type = CommandAssemblyPacket
         return packet_type(assembly_packet)
 
-    def __str__(self) -> str:
-        """Get a print-friendly version of the AssemblyPacket object."""
-        return self.__bytes.hex()
+    def __repr__(self) -> str:
+        """Identify the packet type while keeping its plaintext private."""
+        return f'{type(self).__name__}()'
 
-    def __eq__(self, other: Any) -> bool:
+    def __eq__(self, other: object) -> bool:
         """Return True if two AssemblyPacket objects are equal."""
         if not isinstance(other, AssemblyPacket):
             return False
         return self.__bytes == other.raw_bytes
 
-    def __ne__(self, other: Any) -> bool:
+    def __ne__(self, other: object) -> bool:
         """Return True if two AssemblyPacket objects are not equal."""
         return not (self == other)
 
@@ -136,30 +147,43 @@ class MessageAssemblyPacket(AssemblyPacket):
         """Return True if the assembly packet is from a user."""
         return self.ORIGIN == Origin.USER
 
-    @property
-    def is_from_contact(self) -> bool:
-        """Return True if the assembly packet is form a contact."""
-        return self.ORIGIN == Origin.CONTACT
-
 
 class MessageAssemblyPacketUser(MessageAssemblyPacket):
+    """Message or file assembly packet copied from the local sender."""
+
     ORIGIN = Origin.USER
 
     @classmethod
     def from_bytes(cls, assembly_packet: bytes) -> 'MessageAssemblyPacketUser | FileAssemblyPacketUser':
-        """Create the correct user-origin assembly packet wrapper."""
-        header = cls._parse_header(assembly_packet)
+        """Reject malformed outgoing plaintext before constructing its packet wrapper."""
+        validate_bytes(assembly_packet, is_length=CompoundFieldLength.ASSEMBLY_PACKET_PT)
+
+        header_bytes, _ = separate_header(assembly_packet, header_length=FieldLength.ASSEMBLY_PACKET_HEADER)
+
+        if header_bytes not in {header.value for header in CONTACT_ASSEMBLY_PACKET_HEADERS}:
+            raise ValidationError(f'Invalid outgoing assembly packet header: {header_bytes.hex()}')
+
+        header = AsmPacket(header_bytes)
         if header in FILE_PAYLOAD_HEADERS:
             return FileAssemblyPacketUser(assembly_packet)
         return cls(assembly_packet)
 
 class MessageAssemblyPacketContact(MessageAssemblyPacket):
+    """Message or file assembly packet received from a contact."""
+
     ORIGIN = Origin.CONTACT
 
     @classmethod
     def from_bytes(cls, assembly_packet: bytes) -> 'MessageAssemblyPacketContact | FileAssemblyPacketContact':
-        """Create the correct contact-origin assembly packet wrapper."""
-        header = cls._parse_header(assembly_packet)
+        """Reject malformed contact plaintext before constructing its packet wrapper."""
+        validate_bytes(assembly_packet, is_length=CompoundFieldLength.ASSEMBLY_PACKET_PT)
+
+        header_bytes, _ = separate_header(assembly_packet, header_length=FieldLength.ASSEMBLY_PACKET_HEADER)
+
+        if header_bytes not in {header.value for header in CONTACT_ASSEMBLY_PACKET_HEADERS}:
+            raise ValidationError(f'Invalid contact assembly packet header: {header_bytes.hex()}')
+
+        header = AsmPacket(header_bytes)
         if header in FILE_PAYLOAD_HEADERS:
             return FileAssemblyPacketContact(assembly_packet)
         return cls(assembly_packet)
@@ -179,11 +203,6 @@ class FileAssemblyPacket(AssemblyPacket):
     def is_from_user(self) -> bool:
         """Return True if the assembly packet is from a user."""
         return self.ORIGIN == Origin.USER
-
-    @property
-    def is_from_contact(self) -> bool:
-        """Return True if the assembly packet is form a contact."""
-        return self.ORIGIN == Origin.CONTACT
 
 
 class FileAssemblyPacketUser(FileAssemblyPacket, MessageAssemblyPacket):

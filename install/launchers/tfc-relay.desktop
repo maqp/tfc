@@ -1,13 +1,14 @@
 [Desktop Entry]
 Name=TFC-Relay
-Exec=gnome-terminal --geometry=105x25 -x bash -c "cd /opt/tfc && ./venv_relay/bin/python3 ./tfc-relay.py || bash"
-Icon=tfc.png
+Exec=/opt/tfc/venv/bin/python3 /opt/tfc/tfc-relay.py
+Path=/opt/tfc
+Icon=tfc
 Terminal=false
 Type=Application
-Categories=Network;Messaging;Security;
+StartupWMClass=tfc-relay
+Categories=Network;InstantMessaging;
 Actions=Launch-Test
 
 [Desktop Action Launch-Test]
 Name=Launch-Test
-Exec=gnome-terminal --geometry=105x25 -x bash -c "cd /opt/tfc && ./venv_relay/bin/python3 ./tfc-relay.py -t || bash"
-OnlyShowIn=Unity;
+Exec=/opt/tfc/venv/bin/python3 /opt/tfc/tfc-relay.py -t

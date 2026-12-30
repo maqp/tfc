@@ -1,0 +1,58 @@
+[Desktop Entry]
+Name=TFC-Dev
+Comment=Developer local testing GUI
+Exec=/bin/sh -c "cd /home/maqp/PycharmProjects/tfc && exec ./venv/bin/python3 ./tfc-local-test.py -p 1 --user=Alice"
+Path=/home/maqp/PycharmProjects/tfc
+Icon=tfc
+Terminal=false
+Type=Application
+Categories=Network;InstantMessaging;
+Actions=Alice;Alice-DD;Bob;Bob-DD;Carol;Carol-DD;David;David-DD;Erin;Erin-DD;Frank;Frank-DD;
+
+[Desktop Action Alice]
+Name=Alice
+Exec=/bin/sh -c "cd /home/maqp/PycharmProjects/tfc && exec ./venv/bin/python3 ./tfc-local-test.py -p 1 --user=Alice"
+
+[Desktop Action Alice-DD]
+Name=Alice (DD)
+Exec=/bin/sh -c "cd /home/maqp/PycharmProjects/tfc && exec ./venv/bin/python3 ./tfc-local-test.py -p 1 --user=Alice -d"
+
+[Desktop Action Bob]
+Name=Bob
+Exec=/bin/sh -c "cd /home/maqp/PycharmProjects/tfc && exec ./venv/bin/python3 ./tfc-local-test.py -p 2 --user=Bob"
+
+[Desktop Action Bob-DD]
+Name=Bob (DD)
+Exec=/bin/sh -c "cd /home/maqp/PycharmProjects/tfc && exec ./venv/bin/python3 ./tfc-local-test.py -p 2 --user=Bob -d"
+
+[Desktop Action Carol]
+Name=Carol
+Exec=/bin/sh -c "cd /home/maqp/PycharmProjects/tfc && exec ./venv/bin/python3 ./tfc-local-test.py -p 3 --user=Carol"
+
+[Desktop Action Carol-DD]
+Name=Carol (DD)
+Exec=/bin/sh -c "cd /home/maqp/PycharmProjects/tfc && exec ./venv/bin/python3 ./tfc-local-test.py -p 3 --user=Carol -d"
+
+[Desktop Action David]
+Name=David
+Exec=/bin/sh -c "cd /home/maqp/PycharmProjects/tfc && exec ./venv/bin/python3 ./tfc-local-test.py -p 4 --user=David"
+
+[Desktop Action David-DD]
+Name=David (DD)
+Exec=/bin/sh -c "cd /home/maqp/PycharmProjects/tfc && exec ./venv/bin/python3 ./tfc-local-test.py -p 4 --user=David -d"
+
+[Desktop Action Erin]
+Name=Erin
+Exec=/bin/sh -c "cd /home/maqp/PycharmProjects/tfc && exec ./venv/bin/python3 ./tfc-local-test.py -p 5 --user=Erin"
+
+[Desktop Action Erin-DD]
+Name=Erin (DD)
+Exec=/bin/sh -c "cd /home/maqp/PycharmProjects/tfc && exec ./venv/bin/python3 ./tfc-local-test.py -p 5 --user=Erin -d"
+
+[Desktop Action Frank]
+Name=Frank
+Exec=/bin/sh -c "cd /home/maqp/PycharmProjects/tfc && exec ./venv/bin/python3 ./tfc-local-test.py -p 6 --user=Frank"
+
+[Desktop Action Frank-DD]
+Name=Frank (DD)
+Exec=/bin/sh -c "cd /home/maqp/PycharmProjects/tfc && exec ./venv/bin/python3 ./tfc-local-test.py -p 6 --user=Frank -d"

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 # TFC - Onion-routed, endpoint secure messaging system
-# Copyright (C) 2013-2026  Markus Ottela
+# Copyright (C) 2013-2027  Markus Ottela
 #
 # This file is part of TFC.
 #
@@ -37,6 +37,7 @@ function remove_prompt {
 
 
 sudo rm -f /usr/share/pixmaps/tfc.png
+sudo rm -f /usr/share/pixmaps/tfc_launcher.png
 sudo rm -f /usr/share/applications/tfc-dev.desktop
 sudo rm -f /usr/share/applications/tfc-local-test.desktop
 sudo rm -f /usr/share/applications/tfc-relay.desktop
@@ -59,10 +60,7 @@ echo ''
 
 remove_prompt "git"
 remove_prompt "libssl-dev"
-remove_prompt "net-tools"
 remove_prompt "python3-pip"
-remove_prompt "python3-tk"
-remove_prompt "terminator"
 remove_prompt "tor"
 
 echo ''

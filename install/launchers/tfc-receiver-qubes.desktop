@@ -1,7 +1,9 @@
 [Desktop Entry]
 Name=TFC-Receiver
-Exec=gnome-terminal --geometry=94x25 -x bash -c "cd /opt/tfc && ./venv_tcb/bin/python3 ./tfc-receiver.py -r -q || bash"
-Icon=tfc.png
+Exec=/opt/tfc/venv/bin/python3 /opt/tfc/tfc-receiver.py -q
+Path=/opt/tfc
+Icon=tfc
 Terminal=false
 Type=Application
-Categories=Network;Messaging;Security;
+StartupWMClass=tfc-receiver-qubes
+Categories=Network;InstantMessaging;

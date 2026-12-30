@@ -1,0 +1,106 @@
+html {
+    color-scheme: dark;
+}
+
+body {
+    margin: 0;
+    padding: 24px;
+    background-color: rgb(41, 41, 41);
+    color: rgb(230, 237, 243);
+    font-family: sans-serif;
+    font-size: 16px;
+    line-height: 1.55;
+}
+
+main {
+    max-width: 960px;
+    margin: 0 auto;
+}
+
+h1, h2 {
+    border-bottom: 1px solid rgb(85, 94, 103);
+    padding-bottom: 6px;
+}
+
+a {
+    color: rgb(121, 184, 255);
+}
+
+img {
+    max-width: 100%;
+}
+
+code, kbd, pre {
+    background-color: rgb(56, 61, 67);
+    font-family: monospace;
+}
+
+kbd {
+    border: 1px solid rgb(85, 94, 103);
+    border-radius: 4px;
+    padding: 2px 4px;
+    font-weight: bold;
+}
+
+pre {
+    /* Qt paints each preformatted line separately, so extra leading leaves gaps in the background. */
+    line-height: normal;
+    /* Keep long lines inside the painted background when the reading pane is narrow. */
+    white-space: pre-wrap;
+    padding: 12px;
+    overflow: auto;
+}
+
+table {
+    /* Let Qt fill grid lines where inline cell styles override cell borders. */
+    border: 1px solid rgb(85, 94, 103);
+    border-collapse: collapse;
+    margin: 12px 0;
+}
+
+th, td {
+    border: 1px solid rgb(85, 94, 103);
+    padding: 5px 8px;
+}
+
+th {
+    background-color: rgb(56, 61, 67);
+}
+
+blockquote {
+    line-height: normal;
+    margin-left: 0;
+    padding-left: 14px;
+    border-left: 4px solid rgb(85, 94, 103);
+}
+
+.markdown-alert {
+    margin: 16px 0;
+    padding: 1px 14px;
+    border-left: 4px solid;
+}
+
+/* QTextBrowser uses block states to draw the alert rule. */
+.markdown-alert p, .markdown-alert li {
+    /*noinspection CssUnknownProperty*/
+    -qt-user-state: 2;
+    margin-left: 14px;
+}
+
+.markdown-alert p.markdown-alert-title {
+    /*noinspection CssUnknownProperty*/
+    -qt-user-state: 1;
+    font-weight: bold;
+}
+
+.markdown-alert-note       { border-color: rgb(121, 184, 255); }
+.markdown-alert-tip        { border-color: rgb(126, 231, 135); }
+.markdown-alert-important  { border-color: rgb(210, 168, 255); }
+.markdown-alert-warning    { border-color: rgb(227, 179, 65); }
+.markdown-alert-caution     { border-color: rgb(255, 123, 114); }
+
+.markdown-alert-note .markdown-alert-title      { color: rgb(121, 184, 255); }
+.markdown-alert-tip .markdown-alert-title       { color: rgb(126, 231, 135); }
+.markdown-alert-important .markdown-alert-title { color: rgb(210, 168, 255); }
+.markdown-alert-warning .markdown-alert-title   { color: rgb(227, 179, 65); }
+.markdown-alert-caution .markdown-alert-title   { color: rgb(255, 123, 114); }

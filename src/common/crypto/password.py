@@ -3,17 +3,20 @@
 
 """
 TFC - Onion-routed, endpoint secure messaging system
-Copyright (C) 2013-2026  Markus Ottela
+Copyright (C) 2013-2027  Markus Ottela
 
 This file is part of TFC.
+
 TFC is free software: you can redistribute it and/or modify it under the terms
 of the GNU General Public License as published by the Free Software Foundation,
-either version 3 of the License, or (at your option) any later version. TFC is
-distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
-even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
-See the GNU General Public License for more details. You should have received a
-copy of the GNU General Public License along with TFC. If not, see
-<https://www.gnu.org/licenses/>.
+either version 3 of the License, or (at your option) any later version.
+
+TFC is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
+without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR
+PURPOSE. See the GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with TFC. If not, see <https://www.gnu.org/licenses/>.
 """
 
 import math
@@ -61,12 +64,16 @@ class Password:
         Note: random.SystemRandom is GETRANDOM equivalent.
               rng.choice does uniform sampling.
         """
-        word_space = len(eff_wordlist)
-        pwd_length = math.ceil(math.log(2 ** Argon2Literals.PASSWORD_MIN_BIT_STRENGTH.value, word_space))
+        # Determine how many words to generate from bit strength
+        word_space   = len(eff_wordlist)
+        combinations = 2 ** Argon2Literals.PASSWORD_MIN_BIT_STRENGTH
+        words_in_pwd = math.ceil(math.log(combinations, word_space))
 
-        pwd_bit_strength = math.floor(math.log2(word_space ** pwd_length))
-
+        # Generate the passphrase
         rng      = random.SystemRandom()
-        password = ' '.join(rng.choice(eff_wordlist) for _ in range(pwd_length))
+        password = ' '.join(rng.choice(eff_wordlist) for _ in range(words_in_pwd))
+
+        # Calculate final bit strength
+        pwd_bit_strength = math.floor(math.log2(word_space ** words_in_pwd))
 
         return cls(password, pwd_bit_strength)

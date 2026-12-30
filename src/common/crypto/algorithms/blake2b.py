@@ -3,23 +3,27 @@
 
 """
 TFC - Onion-routed, endpoint secure messaging system
-Copyright (C) 2013-2026  Markus Ottela
+Copyright (C) 2013-2027  Markus Ottela
 
 This file is part of TFC.
+
 TFC is free software: you can redistribute it and/or modify it under the terms
 of the GNU General Public License as published by the Free Software Foundation,
-either version 3 of the License, or (at your option) any later version. TFC is
-distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
-even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
-See the GNU General Public License for more details. You should have received a
-copy of the GNU General Public License along with TFC. If not, see
-<https://www.gnu.org/licenses/>.
+either version 3 of the License, or (at your option) any later version.
+
+TFC is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
+without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR
+PURPOSE. See the GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with TFC. If not, see <https://www.gnu.org/licenses/>.
 """
 
 import hashlib
 
 from src.common.exceptions import CriticalError
 from src.common.statics import CryptoVarLength
+from src.common.utils.validators import validate_bytes, validate_int
 
 
 def blake2b(message     : bytes,                                # Message to hash
@@ -39,9 +43,9 @@ def blake2b(message     : bytes,                                # Message to has
       Willi Meier, and Raphael C.-W. Phan.
 
     For more details, see
-        https://blake2.net/
-        https://tools.ietf.org/html/rfc7693.html
-        https://docs.python.org/3.7/library/hashlib.html#blake2
+      https://blake2.net/
+      https://tools.ietf.org/html/rfc7693.html
+      https://docs.python.org/3.7/library/hashlib.html#blake2
 
     The reasons for using BLAKE2b in TFC include
 
@@ -51,29 +55,23 @@ def blake2b(message     : bytes,                                # Message to has
            although not quite the depth of analysis applied to BLAKE,
            Grøstl, or Skein.'[2; p.13]
 
-        o BLAKE shares design elements with SHA-2[3] that has 11 years
-          of cryptanalysis[4] behind it.
+        o BLAKE shares design elements with SHA-2[3] that has been
+          around since 2001, and that has been analyzed at least
+          since 2008.[4]
 
-        o 128-bit collision/preimage/second-preimage resistance against
+        o 128-bit preimage/second-preimage resistance against
           Grover's algorithm running on a quantum Turing machine.
+
+        o 85-bit collision resistance against BHT running on a
+          quantum Turing machine.
 
         o The algorithm is bundled in Python3's hashlib.
 
-        o Compared to SHA3-256, the algorithm runs faster on CPUs which
-          means better hash ratchet performance:
+        o Compared to SHA3-256, the algorithm runs faster on general
+          purpose CPUs which means better hash ratchet performance:
 
           'The ARX-based algorithms, BLAKE and Skein, perform extremely
            well in software.'[2; p.13]
-
-        o Compared to SHA3-256, the algorithm runs slower on ASICs which
-          means attacks by high-budget adversaries are slower:
-
-          'Keccak has a clear advantage in throughput/area performance
-           in hardware implementations.'[2; p.13]
-
-    Note that while the default digest length of BLAKE2b (the
-    implementation optimized for AMD64 systems) is 512 bits, the digest
-    length is truncated to 256 bits for the use in TFC.
 
     The correctness of the BLAKE2b implementation[5] is tested by TFC
     unit tests. The testing is done with the complete suite of BLAKE2b
@@ -86,6 +84,11 @@ def blake2b(message     : bytes,                                # Message to has
      [5] https://github.com/python/cpython/tree/3.7/Modules/_blake2
          https://github.com/python/cpython/blob/3.7/Lib/hashlib.py
     """
+    validate_bytes(key,       label='key',    empty_allowed=True, max_length=64, strict=True)
+    validate_bytes(salt,      label='salt',   empty_allowed=True, max_length=16, strict=True)
+    validate_bytes(person,    label='person', empty_allowed=True, max_length=16, strict=True)
+    validate_int(digest_size, label='digest_size', min_value=1, max_value=64)
+
     try:
         digest = hashlib.blake2b(message,
                                  digest_size = digest_size,
@@ -95,10 +98,6 @@ def blake2b(message     : bytes,                                # Message to has
     except ValueError as e:
         raise CriticalError(str(e))
 
-    if not isinstance(digest, bytes):
-        raise CriticalError(f'BLAKE2b returned an invalid type ({type(digest)}) digest.')
-
-    if len(digest) != digest_size:
-        raise CriticalError(f'BLAKE2b digest had invalid length ({len(digest)} bytes).')
+    validate_bytes(digest, label='BLAKE2b digest', is_length=digest_size, strict=True)
 
     return digest

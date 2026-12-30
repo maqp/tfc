@@ -3,48 +3,80 @@
 
 """
 TFC - Onion-routed, endpoint secure messaging system
-Copyright (C) 2013-2026  Markus Ottela
+Copyright (C) 2013-2027  Markus Ottela
 
 This file is part of TFC.
+
 TFC is free software: you can redistribute it and/or modify it under the terms
 of the GNU General Public License as published by the Free Software Foundation,
-either version 3 of the License, or (at your option) any later version. TFC is
-distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
-even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
-See the GNU General Public License for more details. You should have received a
-copy of the GNU General Public License along with TFC. If not, see
-<https://www.gnu.org/licenses/>.
+either version 3 of the License, or (at your option) any later version.
+
+TFC is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
+without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR
+PURPOSE. See the GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with TFC. If not, see <https://www.gnu.org/licenses/>.
 """
 
 import math
 import multiprocessing
 import os.path
+import secrets
 import time
 
+from pathlib import Path
 from statistics import median
-from typing import Optional as O, TYPE_CHECKING
+from typing import Callable, Optional as O, TYPE_CHECKING
 
-from src.common.crypto.argon2_salt import Argon2Salt
-from src.common.crypto.algorithms.blake2b import blake2b
+import nacl.exceptions
+
 from src.common.crypto.algorithms.argon2 import argon2_kdf
+from src.common.crypto.algorithms.blake2b import blake2b
+from src.common.crypto.argon2_salt import Argon2Salt
+from src.common.crypto.keys.keys_symmetric import MasterKeyRekeying, SymmetricKey
 from src.common.crypto.password import Password
-from src.common.types_custom import (IntArgon2TimeCost, IntArgon2Parallelism, IntArgon2MemoryCost, BoolReplaceDB,
-                                     BoolRekeyDB, BoolAuthenticate, BytesRawMasterKey)
-from src.database.database import TFCUnencryptedDatabase
-from src.common.crypto.keys.symmetric_key import SymmetricKey, MasterKeyRekeying
+from src.common.exceptions import CriticalError, graceful_exit, InvalidPassword, SoftError, ValidationError
+from src.common.statics import (
+    Argon2KDTime,
+    Argon2Literals,
+    CompoundFieldLength,
+    CryptoVarLength,
+    DBName,
+    FieldLength,
+    KeyDBMgmt,
+    KeyLength,
+    LocalKeyDBMgmt,
+    LogWriterMgmt,
+)
+from src.common.types_custom import (
+    BoolAuthenticate,
+    BoolRekeyDB,
+    BoolReplaceDB,
+    BytesMasterKeyHash,
+    BytesRawMasterKey,
+    IntArgon2MemoryCost,
+    IntArgon2Parallelism,
+    IntArgon2TimeCost,
+)
 from src.common.utils.encoding import bytes_to_int, int_to_bytes
-from src.common.exceptions import CriticalError, graceful_exit, SoftError, InvalidPassword
-from src.ui.common.input.get_password import get_password
-from src.ui.common.output.print_message import print_message
-from src.ui.common.output.vt100_utils import clear_screen, clear_previous_lines, reset_terminal
-from src.ui.common.output.phase import phase
+from src.common.utils.io import read_bounded_file
+from src.common.utils.security import get_available_memory, get_total_memory
 from src.common.utils.strings import separate_headers
-from src.common.statics import (Argon2Literals, CryptoVarLength, StatusMsg, FieldLength, CompoundFieldLength,
-                                Argon2KDTime, KeyLength, DBName, LocalKeyDBMgmt, KeyDBMgmt, LogWriterMgmt)
+from src.database.database import TFCUnencryptedDatabase
+from src.database.rekeying import DatabaseRekeying, recover_database_rekeying
+from src.database.size_limits import encrypted_database_size_limit
 
 if TYPE_CHECKING:
     from src.common.launch_args import LaunchArgumentsTCB
     from src.common.queues import TxQueue
+
+
+PasswordProvider = Callable[[str], Password]
+
+MASTER_KEY_RAM_HEADROOM_KIB  = 512 * 1024
+LOW_MEMORY_RAM_HEADROOM_KIB  = 128 * 1024
+LOW_MEMORY_RAM_THRESHOLD_KIB = 2 * 1024**2
 
 
 class MasterKey:
@@ -53,29 +85,59 @@ class MasterKey:
     to it. Master key is the key that protects all data written on disk.
     """
 
-    def __init__(self, launch_arguments: 'LaunchArgumentsTCB') -> None:
-        """Create a new MasterKey object."""
-        self.__program_id   = launch_arguments.program_id
+    def __init__(self,
+                 launch_arguments       : 'LaunchArgumentsTCB',
+                 password_provider      : O[PasswordProvider]          = None,
+                 cost_progress_callback : O[Callable[[str, int], None]] = None,
+                 ) -> None:
+        """Create a master key, reporting 'time' or 'memory' trials in Argon2 units."""
+        self.__program_id = launch_arguments.program_id
+        self.__database   = TFCUnencryptedDatabase(DBName.LOGIN_DATA, launch_arguments.program_id)
+        self.__local_test = launch_arguments.local_test
 
-        self.__database    = TFCUnencryptedDatabase(DBName.LOGIN_DATA, launch_arguments.program_id)
-        self.__local_test  = launch_arguments.local_test
-        self.__cached_data = None  # type: O[bytes]
+        self.__password_provider = password_provider
+        self.__cached_data       = None  # type: O[bytes]
 
-        self.__master_key : O[SymmetricKey] = None
-        self.__cached_key : O[SymmetricKey] = None
+        self.__derivation_progress_callback: O[Callable[[int, int, int, int, int], None]] = None
+        self.__cost_progress_callback = cost_progress_callback
+
+        # Pinned values for session
+        self.__master_key      : O[SymmetricKey]         = None
+        self.__master_key_hash : O[BytesMasterKeyHash]   = None
+        self.__salt            : O[Argon2Salt]           = None
+        self.__time_cost       : O[IntArgon2TimeCost]    = None
+        self.__memory_cost     : O[IntArgon2MemoryCost]  = None
+        self.__parallelism     : O[IntArgon2Parallelism] = None
+
+        # Cached values for rekeying
+        self.__cached_master_key      : O[SymmetricKey]         = None
+        self.__cached_master_key_hash : O[BytesMasterKeyHash]   = None
+        self.__cached_salt            : O[Argon2Salt]           = None
+        self.__cached_time_cost       : O[IntArgon2TimeCost]    = None
+        self.__cached_memory_cost     : O[IntArgon2MemoryCost]  = None
+        self.__cached_parallelism     : O[IntArgon2Parallelism] = None
 
         try:
-            if os.path.isfile(self.__database.path_to_db):
-                self.__master_key = self.load_master_key()
-                clear_screen()
-            else:
-                self.new_master_key()
+            recover_database_rekeying(self.__database.database_dir, self.__program_id, self._recover_rekeying)
+            if self.__master_key is None:
+                if os.path.isfile(self.__database.path_to_db):
+                    self.__master_key = self.load_master_key()
+                else:
+                    self.new_master_key()
         except (EOFError, KeyboardInterrupt):
             graceful_exit()
+        finally:
+            self.__cost_progress_callback = None
+
+    @staticmethod
+    def login_database_exists(launch_arguments: 'LaunchArgumentsTCB') -> bool:
+        """Return True when the login database exists for the program."""
+        database = TFCUnencryptedDatabase(DBName.LOGIN_DATA, launch_arguments.program_id)
+        return os.path.isfile(database.path_to_db)
 
     def _get_key(self, rekey: BoolRekeyDB = BoolRekeyDB(False)) -> SymmetricKey:
         """Return the active symmetric key."""
-        key = self.__cached_key if rekey else self.__master_key
+        key = self.__cached_master_key if rekey else self.__master_key
         if key is None:
             raise CriticalError('Master key is not available.')
         return key
@@ -83,7 +145,11 @@ class MasterKey:
     def replace_active_key(self, master_key: bytes) -> None:
         """Replace the active master key from serialized key bytes."""
         self.__master_key = SymmetricKey(master_key)
-        self.__cached_key = None
+        self.__cached_master_key = None
+
+    def active_rekeying_key(self) -> MasterKeyRekeying:
+        """Return the active key in the type used for worker key updates."""
+        return MasterKeyRekeying(self._get_key().raw_bytes)
 
     def encrypt_and_sign(self,
                          plaintext : bytes,
@@ -94,14 +160,38 @@ class MasterKey:
         return key.encrypt_and_sign(plaintext)
 
     def auth_and_decrypt(self,
-                         nonce_ct_tag : bytes,                             # Nonce + ciphertext + tag
-                         database     : str   =  '',                       # When provided, gracefully exits TFC when the tag is invalid
-                         ad           : bytes = b'',                       # Associated data
-                         rekey        : BoolRekeyDB  = BoolRekeyDB(False)  # When True, use key for re-keying databases
-                         ) -> bytes:                                       # Plaintext
+                         nonce_ct_tag : bytes,                            # Nonce + ciphertext + tag
+                         database     : str         = '',                # When provided, gracefully exits TFC when the tag is invalid
+                         ad           : bytes       = b'',                # Associated data
+                         rekey        : BoolRekeyDB = BoolRekeyDB(False)  # When True, use key for re-keying databases
+                         ) -> bytes:                                      # Plaintext
         """Authenticate and decrypt data stored on disk."""
         key = self._get_key(rekey=rekey)
         return key.auth_and_decrypt(nonce_ct_tag, database, ad)
+
+    @property
+    def calibration_parallelism(self) -> IntArgon2Parallelism:
+        """Use the system CPU count for calibration, shared in local testing."""
+        parallelism = multiprocessing.cpu_count()
+        if self.__local_test:
+            parallelism = max(Argon2Literals.ARGON2_MIN_PARALLELISM, parallelism // 2)
+        return IntArgon2Parallelism(parallelism)
+
+    @property
+    def minimum_memory_cost(self) -> IntArgon2MemoryCost:
+        """Return the minimum Argon2 memory cost in KiB for calibration."""
+        return IntArgon2MemoryCost(Argon2Literals.ARGON2_MIN_MEMORY_COST * self.calibration_parallelism)
+
+    @staticmethod
+    def _require_derivation_memory(memory_cost: IntArgon2MemoryCost) -> None:
+        """Check that the requested Argon2 memory currently fits in RAM."""
+        try:
+            available_memory = get_available_memory()
+        except RuntimeError as error:
+            raise SoftError(str(error)) from error
+
+        if memory_cost > available_memory:
+            raise SoftError('Not enough available RAM to derive the master key. Close other applications and retry.')
 
     @staticmethod
     def timed_key_derivation(password    : Password,
@@ -111,6 +201,8 @@ class MasterKey:
                              parallelism : IntArgon2Parallelism
                              ) -> tuple[BytesRawMasterKey, float]:
         """Derive key and measure its derivation time."""
+        MasterKey._require_derivation_memory(memory_cost)
+
         time_start = time.monotonic()
         master_key = argon2_kdf(password, salt, time_cost, memory_cost, parallelism)
         kd_time    = time.monotonic() - time_start
@@ -122,13 +214,23 @@ class MasterKey:
                                     salt        : Argon2Salt,
                                     time_cost   : IntArgon2TimeCost,
                                     memory_cost : IntArgon2MemoryCost,
-                                    parallelism : IntArgon2Parallelism,
                                     ) -> tuple[BytesRawMasterKey, float]:
         """Derive the key multiple times and return the median timing sample."""
-        kd_times   = []
-        master_key = BytesRawMasterKey(b'')
+        if memory_cost < self.minimum_memory_cost:
+            raise SoftError('Not enough available RAM to calibrate the master key with system RAM reserved.')
 
-        for _ in range(Argon2Literals.ITERATIONS_PER_CONFIG):
+        kd_times        = []
+        master_key      = BytesRawMasterKey(b'')
+        parallelism     = self.calibration_parallelism
+        iteration_total = Argon2Literals.ITERATIONS_PER_CONFIG
+
+        for iteration in range(1, iteration_total + 1):
+            if self.__derivation_progress_callback is not None:
+                self.__derivation_progress_callback(int(time_cost),
+                                                    int(memory_cost),
+                                                    int(parallelism),
+                                                    iteration,
+                                                    iteration_total)
             master_key, kd_time = self.timed_key_derivation(password, salt, time_cost, memory_cost, parallelism)
             kd_times.append(kd_time)
 
@@ -139,18 +241,24 @@ class MasterKey:
         """Round memory cost to the nearest search step in KiB."""
         return IntArgon2MemoryCost(step * ((midpoint + step // 2) // step))
 
-    def get_available_memory(self) -> IntArgon2MemoryCost:
-        """Return the amount of available memory in the system."""
-        with open('/proc/meminfo') as f:
-            fields = f.read().splitlines()
 
-        field     = [f for f in fields if f.startswith('MemAvailable')][0]
-        mem_avail = int(field.split()[1])
+    def get_available_memory(self) -> IntArgon2MemoryCost:
+        """Return the RAM budget in KiB for calibrating a new master key."""
+        try:
+            total_memory     = get_total_memory()
+            available_memory = get_available_memory()
+        except RuntimeError as error:
+            raise SoftError(str(error)) from error
+
+        # Leave room for memory use to fluctuate between calibration and later logins.
+        headroom = (LOW_MEMORY_RAM_HEADROOM_KIB if total_memory <= LOW_MEMORY_RAM_THRESHOLD_KIB
+                    else MASTER_KEY_RAM_HEADROOM_KIB)
+        budget = max(0, available_memory - headroom)
 
         if self.__local_test:
-            mem_avail //= 2
+            budget //= 2
 
-        return IntArgon2MemoryCost(mem_avail)
+        return IntArgon2MemoryCost(budget)
 
     def new_master_key(self, replace : BoolReplaceDB = BoolReplaceDB(True)) -> None:
         """Create a new master key from password and salt.
@@ -176,10 +284,10 @@ class MasterKey:
            number is reduced to half to allow simultaneous login to
            Transmitter and Receiver Program.
 
-        3) The maximum amount of memory (m) is what the system has to
-           offer. For hard-drive encryption purposes, the recommendation
-           is 6GiB. TFC will use that amount (or even more) if available.
-           However, on less powerful systems, it will settle for less.
+        3) The memory cost (m) is calibrated against available RAM with
+           headroom for the system. For hard-drive encryption purposes,
+           the recommendation is 6 GiB. TFC can use that amount or more
+           when the system has enough RAM.
 
         4) For key derivation time (x), the value is set to at least 3
            seconds, with the maximum being 4 seconds. The minimum value
@@ -213,59 +321,65 @@ class MasterKey:
         painfully slow even with GPUs/ASICs/FPGAs, as long as the
         password is sufficiently strong.
         """
-        password = MasterKey.new_password()
+        password = self._new_password()
         salt     = Argon2Salt()
 
-        # Determine the amount of memory used from the amount of free RAM in the system.
+        # Set the initial memory budget for calibration.
         memory_cost = self.get_available_memory()
 
-        # Determine the number of threads to use
-        parallelism = IntArgon2Parallelism(multiprocessing.cpu_count())
-        if self.__local_test:
-            parallelism = IntArgon2Parallelism(max(Argon2Literals.ARGON2_MIN_PARALLELISM.value, parallelism // 2))
-
         # Determine time cost
-        time_cost, kd_time, master_key_bytes = self.determine_time_cost(password, salt, memory_cost, parallelism)
+        time_cost, kd_time, master_key_bytes = self.determine_time_cost(password, salt, memory_cost)
 
-        # Determine memory cost
-        if kd_time > Argon2KDTime.MAX_KEY_DERIVATION_TIME.value:
-            memory_cost, master_key_bytes = self.determine_memory_cost(password, salt, time_cost, memory_cost, parallelism)
+        # Keep the measured cost if the memory search would restart after its first probe.
+        memory_range = memory_cost - self.minimum_memory_cost
+        if (kd_time > Argon2KDTime.MAX_KEY_DERIVATION_TIME.value
+                and memory_range > Argon2Literals.ARGON2_MEMORY_RESTART_MIN):
+            memory_cost, master_key_bytes = self.determine_memory_cost(password, salt, time_cost, memory_cost)
+
+        parallelism     = self.calibration_parallelism
+        master_key_hash = BytesMasterKeyHash( blake2b(master_key_bytes) )
 
         # Store values to database
         database_data = (salt.salt_bytes
-                         + blake2b(master_key_bytes)
+                         + master_key_hash
                          + int_to_bytes(time_cost)
                          + int_to_bytes(memory_cost)
                          + int_to_bytes(parallelism))
 
         if replace:
             self.__database.store_database(database_data)
-            self.__master_key = SymmetricKey(master_key_bytes)
+            self.__master_key      = SymmetricKey(master_key_bytes)
+            self.__master_key_hash = master_key_hash
+            self.__salt            = salt
+            self.__time_cost       = time_cost
+            self.__memory_cost     = memory_cost
+            self.__parallelism     = parallelism
 
         else:
             # When replacing the master key, the new master key needs to be generated before
             # databases are encrypted. However, storing the new master key shouldn't be done
             # before all new databases have been successfully written. We therefore just cache
             # the database data.
-            self.__cached_data = database_data
-            self.__cached_key  = SymmetricKey(master_key_bytes)
+            self.__cached_data            = database_data
+            self.__cached_master_key      = SymmetricKey(master_key_bytes)
+            self.__cached_master_key_hash = master_key_hash
+            self.__cached_salt            = salt
+            self.__cached_time_cost       = time_cost
+            self.__cached_memory_cost     = memory_cost
+            self.__cached_parallelism     = parallelism
 
-        clear_previous_lines(no_lines=1)
-        phase('Deriving master key')
-        phase(StatusMsg.DONE.value, delay=1)
         return None
 
     def determine_time_cost(self,
                             password    : Password,
                             salt        : Argon2Salt,
                             memory_cost : IntArgon2MemoryCost,
-                            parallelism : IntArgon2Parallelism
                             ) -> tuple[IntArgon2TimeCost, float, bytes]:
         """Find suitable time_cost value for Argon2id.
 
         There are two acceptable time_cost values.
 
-        1. A time_cost value that together with all available memory
+        1. A time_cost value that together with the memory budget
            sets the key derivation time between MIN_KEY_DERIVATION_TIME
            and MAX_KEY_DERIVATION_TIME. If during the search we find
            such suitable time_cost value, we accept it as such.
@@ -295,27 +409,26 @@ class MasterKey:
         exceeded (i.e. once an upper bound is found). At that point, the
         time_cost `t+1` can be found in log(n) time.
         """
-        lower_bound :   int  = Argon2Literals.ARGON2_MIN_TIME_COST.value
+        lower_bound : int    = Argon2Literals.ARGON2_MIN_TIME_COST
         upper_bound : O[int] = None
-        time_cost   = IntArgon2TimeCost(lower_bound)
+
+        upper_bound_key  = BytesRawMasterKey(b'')
+        upper_bound_time = 0.0
+
+        time_cost = IntArgon2TimeCost(lower_bound)
 
         min_time = Argon2KDTime.MIN_KEY_DERIVATION_TIME.value
         max_time = Argon2KDTime.MAX_KEY_DERIVATION_TIME.value
 
-        print(2*'\n')
-
         while True:
-            clear_previous_lines(no_lines=1)
-
-            with phase(f'Trying time cost {time_cost}') as set_done_message:
-                master_key, kd_time = self.median_timed_key_derivation(password, salt, time_cost, memory_cost, parallelism)
-                # noinspection PyTypeChecker
-                set_done_message(f'{kd_time:.1f}s')
+            if self.__cost_progress_callback is not None:
+                self.__cost_progress_callback('time', time_cost)
+            master_key, kd_time = self.median_timed_key_derivation(password, salt, time_cost, memory_cost)
 
             # Sentinel that checks if the binary search has ended, and that restarts
             # the search if kd_time repeats. This prevents an Alderson loop.
             if upper_bound is not None and time_cost in [lower_bound, upper_bound]:  # pragma: no cover
-                lower_bound = Argon2Literals.ARGON2_MIN_TIME_COST.value
+                lower_bound = Argon2Literals.ARGON2_MIN_TIME_COST
                 upper_bound = None
                 continue
 
@@ -333,12 +446,15 @@ class MasterKey:
                 else:
                     if time_cost + 1 == upper_bound:
                         time_cost = IntArgon2TimeCost(time_cost+1)
+                        # Return the key and timing measured at the selected cost.
+                        master_key, kd_time = upper_bound_key, upper_bound_time
                         break
 
                     time_cost = IntArgon2TimeCost(math.floor((lower_bound + upper_bound) / 2))
 
             elif kd_time > max_time:
                 upper_bound = time_cost
+                upper_bound_key, upper_bound_time = master_key, kd_time
 
                 # Sentinel: If even a single round takes too long, it's the `t+1` we're looking for.
                 if time_cost == 1:
@@ -352,6 +468,7 @@ class MasterKey:
                 # Otherwise we know the current time_cost is at least two integers greater
                 # than `t`. Our best candidate for `t` is lower_bound, but for all we know,
                 # `t` might be a much greater value. So we continue binary search for `t+1`
+                assert upper_bound is not None
                 time_cost = IntArgon2TimeCost(math.floor((lower_bound + upper_bound) / 2))
 
         return IntArgon2TimeCost(time_cost), kd_time, master_key
@@ -361,7 +478,6 @@ class MasterKey:
                               salt        : Argon2Salt,
                               time_cost   : IntArgon2TimeCost,
                               memory_cost : IntArgon2MemoryCost,
-                              parallelism : IntArgon2Parallelism,
                               ) -> tuple[IntArgon2MemoryCost, BytesRawMasterKey]:
         """Determine suitable memory_cost value for Argon2id.
 
@@ -370,9 +486,10 @@ class MasterKey:
         therefore do a binary search on the amount of memory to use
         until we hit the desired key derivation time range.
         """
-        step        = Argon2Literals.ARGON2_MEMORY_COST_STEP.value
-        lower_bound = Argon2Literals.ARGON2_MIN_MEMORY_COST.value
-        upper_bound = memory_cost
+        step        : int = Argon2Literals.ARGON2_MEMORY_COST_STEP
+        min_memory  : int = self.minimum_memory_cost
+        lower_bound : int = min_memory
+        upper_bound : int = memory_cost
 
         previous_memory_cost : O[int] = None
 
@@ -380,22 +497,21 @@ class MasterKey:
         max_time = Argon2KDTime.MAX_KEY_DERIVATION_TIME.value
 
         while True:
-            midpoint    = (lower_bound + upper_bound) // 2
-            memory_cost = self.round_memory_cost(midpoint=midpoint, step=step)
+            midpoint     = (lower_bound + upper_bound) // 2
+            rounded_cost = self.round_memory_cost(midpoint=midpoint, step=step)
+            memory_cost  = IntArgon2MemoryCost(min(upper_bound, max(lower_bound, rounded_cost)))
 
             if previous_memory_cost is not None:
                 delta = abs(memory_cost - previous_memory_cost)
-                if delta <= Argon2Literals.ARGON2_MEMORY_RESTART_MIN.value:
-                    lower_bound = Argon2Literals.ARGON2_MIN_MEMORY_COST.value
+                if delta <= Argon2Literals.ARGON2_MEMORY_RESTART_MIN:
+                    lower_bound = min_memory
                     upper_bound = self.get_available_memory()
                     previous_memory_cost = None
                     continue
 
-            clear_previous_lines(no_lines=1)
-            with phase(f'Trying memory cost {memory_cost}') as set_done_message:
-                master_key, kd_time = self.median_timed_key_derivation(password, salt, time_cost, memory_cost, parallelism)
-                # noinspection PyTypeChecker
-                set_done_message(f'{kd_time:.1f}s')
+            if self.__cost_progress_callback is not None:
+                self.__cost_progress_callback('memory', memory_cost)
+            master_key, kd_time = self.median_timed_key_derivation(password, salt, time_cost, memory_cost)
 
             previous_memory_cost = memory_cost
 
@@ -412,7 +528,7 @@ class MasterKey:
             # MAX_KEY_DERIVATION_TIME slightly affects security (positively) and user
             # experience (negatively).
             if memory_cost == lower_bound or memory_cost == upper_bound:
-                lower_bound = Argon2Literals.ARGON2_MIN_MEMORY_COST.value
+                lower_bound = min_memory
                 upper_bound = self.get_available_memory()
 
                 previous_memory_cost = None
@@ -426,23 +542,129 @@ class MasterKey:
 
         raise RuntimeError('Broke out of loop')
 
-    def replace_database_data(self) -> None:
-        """Store cached database data into database."""
+    def stage_replacement_login(self) -> DatabaseRekeying:
+        """Store the new login record first without replacing the active verifier."""
+        if self.__cached_data is None:
+            raise CriticalError('Replacement login data is not available.')
+
+        rekeying = DatabaseRekeying(self.__database.database_dir, self.__program_id)
+        database = TFCUnencryptedDatabase(f'{DBName.LOGIN_DATA}_rekey_{rekeying.migration_id}', self.__program_id)
+        database.store_database(self.__cached_data)
+        return rekeying
+
+    def _recover_rekeying(self, rekeying: DatabaseRekeying) -> None:
+        """Unlock the replacement login without promoting any recovery files."""
+        login = rekeying.directory / f'{self.__program_id}_{DBName.LOGIN_DATA}_rekey_{rekeying.migration_id}'
+        if not login.exists():
+            login = Path(self.__database.path_to_db)
+
+        try:
+            login_record = self.__database.read_database_file(str(login))
+        except ValueError as error:
+            raise RuntimeError('Replacement login database failed verification.') from error
+
+        database_data = self.__database.validate_database(login_record)
+        if database_data is None or len(database_data) != CompoundFieldLength.MASTERKEY_DB_SIZE:
+            raise RuntimeError('Replacement login database failed verification.')
+
+        self.__master_key = self.load_master_key(database_data=database_data)
+        rekeying.complete(self.verify_rekeyed_database)
+
+    def verify_rekeyed_database(self, path: Path) -> bool:
+        """Authenticate a staged database using the replacement or recovered key."""
+        # Live rekeying uses the cached key; startup recovery has already unlocked it.
+        rekey = BoolRekeyDB(self.__cached_master_key is not None)
+        key   = self._get_key(rekey)
+
+        database_name = path.name.removeprefix(f'{self.__program_id}_').partition('_rekey_')[0]
+        try:
+            if database_name == DBName.LOGIN_DATA:
+                # Bound the complete login record before checksum verification.
+                login_record = self.__database.read_database_file(str(path))
+                data = self.__database.validate_database(login_record)
+                if data is None or len(data) != CompoundFieldLength.MASTERKEY_DB_SIZE:
+                    return False
+                if self.__cached_data is not None:
+                    return data == self.__cached_data
+                if self.__salt is None:
+                    return False
+
+                # After recovery, match every field used to derive the unlocked key.
+                salt, key_hash, time_cost, memory_cost, parallelism = separate_headers(
+                    data, [KeyLength.ARGON2_SALT, CryptoVarLength.BLAKE2_DIGEST,
+                           FieldLength.ENCODED_INTEGER, FieldLength.ENCODED_INTEGER])
+                return (salt == self.__salt.salt_bytes
+                        and key_hash                  == blake2b(key.raw_bytes)
+                        and bytes_to_int(time_cost)   == self.__time_cost
+                        and bytes_to_int(memory_cost) == self.__memory_cost
+                        and bytes_to_int(parallelism) == self.__parallelism)
+
+            if database_name == DBName.MESSAGE_LOG:
+                # Logs authenticate each fixed-size record, including the empty-log marker.
+                with path.open('rb') as file:
+                    ciphertext = file.read(CompoundFieldLength.ENC_LOG_ENTRY)
+                    if not ciphertext:
+                        return False
+                    while ciphertext:
+                        if len(ciphertext) != CompoundFieldLength.ENC_LOG_ENTRY:
+                            return False
+                        key.auth_and_decrypt(ciphertext)
+                        ciphertext = file.read(CompoundFieldLength.ENC_LOG_ENTRY)
+            else:
+                # Other encrypted stores contain one authenticated ciphertext.
+                max_bytes = encrypted_database_size_limit(database_name, self.__program_id)
+                if max_bytes is None:
+                    return False
+                key.auth_and_decrypt(read_bounded_file(path, max_bytes))
+        except (nacl.exceptions.CryptoError, OSError, ValidationError, ValueError):
+            return False
+        return True
+
+    def replace_database_data(self, *, login_already_promoted: bool = False) -> None:
+        """Store or use the promoted login record, then activate its key and verifier."""
         if self.__cached_data is not None:
-            self.__database.store_database(self.__cached_data)
-            self.__master_key = self._get_key(rekey=BoolRekeyDB(True))
-            self.__cached_key = None
+            if (     self.__cached_master_key      is None
+                  or self.__cached_master_key_hash is None
+                  or self.__cached_salt            is None
+                  or self.__cached_time_cost       is None
+                  or self.__cached_memory_cost     is None
+                  or self.__cached_parallelism     is None):
+                raise CriticalError('Replacement master key data is not available.')
+
+            if not login_already_promoted:
+                self.__database.store_database(self.__cached_data)
+            self.__master_key      = self.__cached_master_key
+            self.__master_key_hash = self.__cached_master_key_hash
+            self.__salt            = self.__cached_salt
+            self.__time_cost       = self.__cached_time_cost
+            self.__memory_cost     = self.__cached_memory_cost
+            self.__parallelism     = self.__cached_parallelism
+
+            self.__cached_master_key      = None
+            self.__cached_master_key_hash = None
+            self.__cached_salt            = None
+            self.__cached_time_cost       = None
+            self.__cached_memory_cost     = None
+            self.__cached_parallelism     = None
 
         self.__cached_data = None
 
     def update_sender_key(self, queues: 'TxQueue') -> None:
         """Send the master key to sender-side processes."""
-        key = self.__cached_key if self.__cached_key is not None else self._get_key()
-        queues.key_store_mgmt .put( (KeyDBMgmt     .UPDATE_MASTER_KEY, MasterKeyRekeying(key.raw_bytes)) )
+        key = self.__cached_master_key if self.__cached_master_key is not None else self._get_key()
+
+        # The key-store update releases sender_loop from its rekeying wait.
+        # Queue the other process-local key updates first so the sender cannot
+        # resume packet processing with a stale local-key database key.
         queues.local_key_mgmt .put( (LocalKeyDBMgmt.UPDATE_MASTER_KEY, MasterKeyRekeying(key.raw_bytes)) )
         queues.log_writer_mgmt.put( (LogWriterMgmt .UPDATE_MASTER_KEY, MasterKeyRekeying(key.raw_bytes)) )
+        queues.key_store_mgmt .put( (KeyDBMgmt     .UPDATE_MASTER_KEY, MasterKeyRekeying(key.raw_bytes)) )
 
-    def load_master_key(self, authenticate: BoolAuthenticate = BoolAuthenticate(False)) -> SymmetricKey:
+    def load_master_key(self,
+                        authenticate  : BoolAuthenticate = BoolAuthenticate(False),
+                        *,
+                        database_data : O[bytes]         = None,
+                        ) -> SymmetricKey:
         """Derive the master key from password and salt.
 
         Load the salt, hash, and key derivation settings from the login
@@ -451,75 +673,102 @@ class MasterKey:
         matches the hash in the login database, accept the derived
         master key.
         """
-        database_data = self.__database.load_database()
+        if database_data is None:
+            database_data = self.__database.load_database()
 
         if len(database_data) != CompoundFieldLength.MASTERKEY_DB_SIZE:
             raise CriticalError(f'Invalid {self.__database.database_name} database size.')
 
         salt_bytes, key_hash, time_bytes, memory_bytes, parallelism_bytes \
-            = separate_headers(database_data, [KeyLength.ARGON2_SALT.value, CryptoVarLength.BLAKE2_DIGEST.value,
-                                               FieldLength.ENCODED_INTEGER.value, FieldLength.ENCODED_INTEGER.value])
+            = separate_headers(database_data, [KeyLength.ARGON2_SALT, CryptoVarLength.BLAKE2_DIGEST,
+                                               FieldLength.ENCODED_INTEGER, FieldLength.ENCODED_INTEGER])
 
-        salt        = Argon2Salt(salt_bytes)
-        time_cost   = IntArgon2TimeCost(bytes_to_int(time_bytes))
-        memory_cost = bytes_to_int(memory_bytes)
-        parallelism = bytes_to_int(parallelism_bytes)
+        salt        = Argon2Salt           ( salt_bytes                      )
+        time_cost   = IntArgon2TimeCost    ( bytes_to_int(time_bytes)        )
+        memory_cost = IntArgon2MemoryCost  ( bytes_to_int(memory_bytes)      )
+        parallelism = IntArgon2Parallelism ( bytes_to_int(parallelism_bytes) )
 
         while True:
-            password = MasterKey.get_password()
+            password = self._get_password()
 
-            with phase('Deriving master key', padding_top=2) as set_done_message:
-                purp_key = argon2_kdf(password, salt, time_cost, memory_cost, parallelism)
+            self._require_derivation_memory(memory_cost)
+            purp_key = argon2_kdf(password, salt, time_cost, memory_cost, parallelism)
 
-                if blake2b(purp_key) == key_hash:
-                    # noinspection PyTypeChecker
-                    set_done_message('Password correct')
-                    return SymmetricKey(purp_key)
-                else:
-                    if authenticate:
-                        raise InvalidPassword('Authentication failed.')
+            if blake2b(purp_key) == key_hash:
+                self.__master_key_hash = BytesMasterKeyHash(key_hash)
+                self.__salt            = salt
+                self.__time_cost       = time_cost
+                self.__memory_cost     = memory_cost
+                self.__parallelism     = parallelism
+                return SymmetricKey(purp_key)
 
-                    # noinspection PyTypeChecker
-                    set_done_message('Invalid password')
-                    # Clear the phase line, its spacer line, and the three-line password box.
-                    clear_previous_lines(no_lines=5)
+            if authenticate or self.__password_provider is not None:
+                raise InvalidPassword('Authentication failed.')
 
-    @classmethod
-    def new_password(cls, purpose: str = 'master password') -> Password:
-        """Prompt the user to enter and confirm a new password."""
-        password_str_1 = get_password(f'Enter a new {purpose}: ')
+    def _new_password(self, purpose: str = 'master password') -> Password:
+        """Return a new password from GUI provider or terminal prompt."""
+        if self.__password_provider is not None:
+            return self.__password_provider(purpose)
 
-        if password_str_1.lower() == 'generate':
-            password = Password.generate()
+        raise CriticalError('Password provider is required.')
 
-            print_message([f'Generated a {password.bit_strength}-bit password:',
-                     '', password.password, '',
-                     'Write down this password and dispose of the copy once you remember it.',
-                     'Press <Enter> to continue.'], manual_proceed=True, box=True, padding_top=1, padding_bottom=1)
-            reset_terminal()
-            return password
+    def _get_password(self, purpose: str = 'master password') -> Password:
+        """Return a login password from GUI provider or terminal prompt."""
+        if self.__password_provider is not None:
+            return self.__password_provider(purpose)
 
-        password_str_2 = get_password(f'Confirm the {purpose}: ', repeat=True)
-
-        if password_str_1 == password_str_2:
-            return Password(password_str_1)
-
-        print_message('Error: Passwords did not match. Try again.', padding_top=1, padding_bottom=1)
-        clear_previous_lines(delay=1, no_lines=7)
-        return cls.new_password(purpose)
-
-    @classmethod
-    def get_password(cls, purpose: str = 'master password') -> Password:
-        """Prompt the user to enter a password."""
-        return Password(get_password(f'Enter {purpose}: '))
+        raise CriticalError('Password provider is required.')
 
     def authenticate_action(self) -> bool:
-        """Return True if user entered correct master password to authenticate an action."""
+        """Authenticate a protected action."""
+        if self.__salt is None:
+            raise CriticalError('Salt has not been set.')
+        if self.__time_cost is None:
+            raise CriticalError('Time cost has not been set.')
+        if self.__memory_cost is None:
+            raise CriticalError('Memory cost has not been set.')
+        if self.__parallelism is None:
+            raise CriticalError('Parallelism has not been set.')
+        if self.__master_key_hash is None:
+            raise CriticalError('Master key has not been set.')
+
         try:
-            self.load_master_key(authenticate=BoolAuthenticate(True))
-            return True
-        except InvalidPassword:
-            print_message('Invalid master password.', padding_top=1, padding_bottom=1)
-            return False
+            password = self._get_password()
         except (EOFError, KeyboardInterrupt):
-            raise SoftError('Authentication aborted.', clear_after=True, padding_top=2, clear_delay=1)
+            raise SoftError('Authentication aborted.') from None
+
+        self._require_derivation_memory(self.__memory_cost)
+        purp_key = argon2_kdf(password,
+                             self.__salt,
+                             self.__time_cost,
+                             self.__memory_cost,
+                             self.__parallelism)
+
+        # `secrets.compare_digest` is constant time, but comparing hashes provides defense in depth.
+        return secrets.compare_digest(blake2b(purp_key), self.__master_key_hash)
+
+    def authenticate_password(self, password: str) -> bool:
+        """Return True if password authenticates the current master key."""
+        original_provider = self.__password_provider
+        self.__password_provider = lambda _purpose: Password(password)
+
+        try:
+            return self.authenticate_action()
+        finally:
+            self.__password_provider = original_provider
+
+    def create_replacement_key_from_password(self,
+                                             password          : str,
+                                             progress_callback : O[Callable[[int, int, int, int, int], None]] = None,
+                                             ) -> None:
+        """Create a cached replacement master key from password."""
+        original_provider                   = self.__password_provider
+        original_progress_callback          = self.__derivation_progress_callback
+        self.__password_provider            = lambda _purpose: Password(password)
+        self.__derivation_progress_callback = progress_callback
+
+        try:
+            self.new_master_key(replace=BoolReplaceDB(False))
+        finally:
+            self.__password_provider = original_provider
+            self.__derivation_progress_callback = original_progress_callback

@@ -1,0 +1,35 @@
+# Python bytecode and cache directories
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Test, type-checker, and analysis caches
+.coverage
+.coverage.*
+/coverage_report.txt
+.grimp_cache/
+.mypy_cache/
+/tracker_mypy.md
+.pytest_cache/
+.ruff_cache/
+.e2e-users/
+htmlcov/
+
+# Local virtual environments
+.venv/
+venv/
+venv_tfc/
+
+# Cached release metadata from PyPI
+/.pypi_cache/
+
+# Local wiki preview
+/wiki/
+/.wiki-preview.*/
+
+# Local IDE/project metadata
+.idea/
+
+# Locally built Rust extensions and build cache
+reed_solomon/target/
+reed_solomon/libreed_solomon.so

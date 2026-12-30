@@ -1,24 +1,63 @@
 [Desktop Entry]
-Name=TFC-Local-Test-LR
-Comment=Local testing configuration
-Exec=terminator -m -u -g /opt/tfc/terminator-config-local-test -p tfc -l tfc-lr
-Icon=tfc.png
+Name=TFC-Local-Test
+Comment=Local testing GUI configuration
+Exec=/bin/sh -c "cd /opt/tfc && exec ./venv/bin/python3 ./tfc-local-test.py -p 1 --user='User 1'"
+Path=/opt/tfc
+Icon=tfc
 Terminal=false
 Type=Application
-Categories=Network;Messaging;Security;
-Actions=TFC-Local-Test-RL;TFC-Local-Test-DD-LR;TFC-Local-Test-DD-RL
+StartupWMClass=tfc-local-test
+Categories=Network;InstantMessaging;
+Actions=User1;User1-DD;User1-SW;User2;User2-DD;User3;User3-DD;User4;User4-DD;User5;User5-DD;User6;User6-DD;
 
-[Desktop Action TFC-Local-Test-RL]
-Name=TFC-Local-Test-RL
-Exec=terminator -m -u -g /opt/tfc/terminator-config-local-test -p tfc -l tfc-rl
-OnlyShowIn=Unity;
+[Desktop Action User1]
+Name=User 1
+Exec=/bin/sh -c "cd /opt/tfc && exec ./venv/bin/python3 ./tfc-local-test.py -p 1 --user='User 1'"
 
-[Desktop Action TFC-Local-Test-DD-LR]
-Name=TFC-Local-Test-DD-LR
-Exec=terminator -m -u -g /opt/tfc/terminator-config-local-test -p tfc-dd -l tfc-dd-lr
-OnlyShowIn=Unity;
+[Desktop Action User1-DD]
+Name=User 1 (DD)
+Exec=/bin/sh -c "cd /opt/tfc && exec ./venv/bin/python3 ./tfc-local-test.py -p 1 --user='User 1' -d"
 
-[Desktop Action TFC-Local-Test-DD-RL]
-Name=TFC-Local-Test-DD-RL
-Exec=terminator -m -u -g /opt/tfc/terminator-config-local-test -p tfc-dd -l tfc-dd-rl
-OnlyShowIn=Unity;
+[Desktop Action User1-SW]
+Name=User 1 (Separate Windows)
+Exec=/bin/sh -c "cd /opt/tfc && exec ./venv/bin/python3 ./tfc-local-test.py -p 1 --user='User 1' --separate-windows"
+
+[Desktop Action User2]
+Name=User 2
+Exec=/bin/sh -c "cd /opt/tfc && exec ./venv/bin/python3 ./tfc-local-test.py -p 2 --user='User 2'"
+
+[Desktop Action User2-DD]
+Name=User 2 (DD)
+Exec=/bin/sh -c "cd /opt/tfc && exec ./venv/bin/python3 ./tfc-local-test.py -p 2 --user='User 2' -d"
+
+[Desktop Action User3]
+Name=User 3
+Exec=/bin/sh -c "cd /opt/tfc && exec ./venv/bin/python3 ./tfc-local-test.py -p 3 --user='User 3'"
+
+[Desktop Action User3-DD]
+Name=User 3 (DD)
+Exec=/bin/sh -c "cd /opt/tfc && exec ./venv/bin/python3 ./tfc-local-test.py -p 3 --user='User 3' -d"
+
+[Desktop Action User4]
+Name=User 4
+Exec=/bin/sh -c "cd /opt/tfc && exec ./venv/bin/python3 ./tfc-local-test.py -p 4 --user='User 4'"
+
+[Desktop Action User4-DD]
+Name=User 4 (DD)
+Exec=/bin/sh -c "cd /opt/tfc && exec ./venv/bin/python3 ./tfc-local-test.py -p 4 --user='User 4' -d"
+
+[Desktop Action User5]
+Name=User 5
+Exec=/bin/sh -c "cd /opt/tfc && exec ./venv/bin/python3 ./tfc-local-test.py -p 5 --user='User 5'"
+
+[Desktop Action User5-DD]
+Name=User 5 (DD)
+Exec=/bin/sh -c "cd /opt/tfc && exec ./venv/bin/python3 ./tfc-local-test.py -p 5 --user='User 5' -d"
+
+[Desktop Action User6]
+Name=User 6
+Exec=/bin/sh -c "cd /opt/tfc && exec ./venv/bin/python3 ./tfc-local-test.py -p 6 --user='User 6'"
+
+[Desktop Action User6-DD]
+Name=User 6 (DD)
+Exec=/bin/sh -c "cd /opt/tfc && exec ./venv/bin/python3 ./tfc-local-test.py -p 6 --user='User 6' -d"

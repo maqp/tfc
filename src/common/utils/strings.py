@@ -3,22 +3,23 @@
 
 """
 TFC - Onion-routed, endpoint secure messaging system
-Copyright (C) 2013-2026  Markus Ottela
+Copyright (C) 2013-2027  Markus Ottela
 
 This file is part of TFC.
+
 TFC is free software: you can redistribute it and/or modify it under the terms
 of the GNU General Public License as published by the Free Software Foundation,
-either version 3 of the License, or (at your option) any later version. TFC is
-distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
-even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
-See the GNU General Public License for more details. You should have received a
-copy of the GNU General Public License along with TFC. If not, see
-<https://www.gnu.org/licenses/>.
+either version 3 of the License, or (at your option) any later version.
+
+TFC is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
+without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR
+PURPOSE. See the GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with TFC. If not, see <https://www.gnu.org/licenses/>.
 """
 
-from typing import Any, Optional as O
-
-from src.common.statics import VT100
+from typing import Sequence
 
 
 def split_byte_string(bytestring : bytes,  # Bytestring to split
@@ -42,9 +43,9 @@ def separate_header(bytestring    : bytes,     # Bytestring to slice
     return bytestring[:header_length], bytestring[header_length:]
 
 
-def separate_headers(bytestring         : bytes,      # Bytestring to slice
-                     header_length_list : list[int],  # List of header lengths
-                     ) -> list[bytes]:                # Header and payload
+def separate_headers(bytestring         : bytes,          # Bytestring to slice
+                     header_length_list : Sequence[int],  # Sequence of header lengths
+                     ) -> list[bytes]:                    # Header and payload
     """Separate a list of headers from bytestring.
 
     Length of each header is determined in the `header_length_list`.
@@ -75,27 +76,3 @@ def split_to_substrings(bytestring: bytes, length: int) -> list[bytes]:
         substrings.append(bytestring[i:length + i])
 
     return substrings
-
-
-def bold(text: str, bold_first_n: O[int] = None) -> str:
-    """Return text wrapped in VT100 bold style."""
-    if bold_first_n is None:
-        return VT100.BOLD_ON.value + text + VT100.NORMAL_TEXT.value
-    else:
-        return (  VT100.BOLD_ON    .value + text[:bold_first_n]
-                + VT100.NORMAL_TEXT.value + text[bold_first_n:])
-
-
-def s(lst: bool|int|list[Any]) -> str:
-    """Return '' when the list has one item else 's'.
-
-    Used to add a plural 's' to a string when the list has zero, or more than one item.
-    """
-    if isinstance(lst, bool):
-        return '' if lst else 's'
-    elif isinstance(lst, int):
-        return '' if lst == 1 else 's'
-    elif isinstance(lst, list):
-        return '' if len(lst) == 1 else 's'
-    else:
-        return ''

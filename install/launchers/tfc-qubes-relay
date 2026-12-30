@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 # TFC - Onion-routed, endpoint secure messaging system
-# Copyright (C) 2013-2026  Markus Ottela
+# Copyright (C) 2013-2027  Markus Ottela
 #
 # This file is part of TFC.
 #
@@ -16,4 +16,4 @@
 # You should have received a copy of the GNU General Public License
 # along with TFC. If not, see <https://www.gnu.org/licenses/>.
 
-cd /opt/tfc/ && ./venv_relay/bin/python3 ./tfc-relay.py -q
+cd /opt/tfc/ && ./venv/bin/python3 ./tfc-relay.py -q

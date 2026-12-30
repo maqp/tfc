@@ -1,24 +1,63 @@
 [Desktop Entry]
-Name=TFC-Dev-LR
-Comment=Developer configuration
-Exec=terminator -m -u -g $HOME/tfc/install/launchers/terminator-config-dev -p tfc -l tfc-lr
-Icon=tfc.png
+Name=TFC-Dev
+Comment=Developer local testing GUI
+Exec=/bin/sh -c "cd /TFC_PROJECT_ROOT && exec ./venv/bin/python3 ./tfc-local-test.py -p 1 --user=Alice"
+Path=/TFC_PROJECT_ROOT
+Icon=tfc
 Terminal=false
 Type=Application
-Categories=Network;Messaging;Security;
-Actions=TFC-Dev-RL;TFC-Dev-DD-LR;TFC-Dev-DD-RL
+StartupWMClass=tfc-dev
+Categories=Network;InstantMessaging;
+Actions=Alice;Alice-DD;Alice-SW;Bob;Bob-DD;Carol;Carol-DD;David;David-DD;Erin;Erin-DD;Frank;Frank-DD;
 
-[Desktop Action TFC-Dev-RL]
-Name=TFC-Dev-RL
-Exec=terminator -m -u -g $HOME/tfc/install/launchers/terminator-config-dev -p tfc -l tfc-rl
-OnlyShowIn=Unity;
+[Desktop Action Alice]
+Name=Alice
+Exec=/bin/sh -c "cd /TFC_PROJECT_ROOT && exec ./venv/bin/python3 ./tfc-local-test.py -p 1 --user=Alice"
 
-[Desktop Action TFC-Dev-DD-LR]
-Name=TFC-Dev-DD-LR
-Exec=terminator -m -u -g $HOME/tfc/install/launchers/terminator-config-dev -p tfc-dd -l tfc-dd-lr
-OnlyShowIn=Unity;
+[Desktop Action Alice-DD]
+Name=Alice (DD)
+Exec=/bin/sh -c "cd /TFC_PROJECT_ROOT && exec ./venv/bin/python3 ./tfc-local-test.py -p 1 --user=Alice -d"
 
-[Desktop Action TFC-Dev-DD-RL]
-Name=TFC-Dev-DD-RL
-Exec=terminator -m -u -g $HOME/tfc/install/launchers/terminator-config-dev -p tfc-dd -l tfc-dd-rl
-OnlyShowIn=Unity;
+[Desktop Action Alice-SW]
+Name=Alice-SW
+Exec=/bin/sh -c "cd /TFC_PROJECT_ROOT && exec ./venv/bin/python3 ./tfc-local-test.py -p 1 --user=Alice --separate-windows"
+
+[Desktop Action Bob]
+Name=Bob
+Exec=/bin/sh -c "cd /TFC_PROJECT_ROOT && exec ./venv/bin/python3 ./tfc-local-test.py -p 2 --user=Bob"
+
+[Desktop Action Bob-DD]
+Name=Bob (DD)
+Exec=/bin/sh -c "cd /TFC_PROJECT_ROOT && exec ./venv/bin/python3 ./tfc-local-test.py -p 2 --user=Bob -d"
+
+[Desktop Action Carol]
+Name=Carol
+Exec=/bin/sh -c "cd /TFC_PROJECT_ROOT && exec ./venv/bin/python3 ./tfc-local-test.py -p 3 --user=Carol"
+
+[Desktop Action Carol-DD]
+Name=Carol (DD)
+Exec=/bin/sh -c "cd /TFC_PROJECT_ROOT && exec ./venv/bin/python3 ./tfc-local-test.py -p 3 --user=Carol -d"
+
+[Desktop Action David]
+Name=David
+Exec=/bin/sh -c "cd /TFC_PROJECT_ROOT && exec ./venv/bin/python3 ./tfc-local-test.py -p 4 --user=David"
+
+[Desktop Action David-DD]
+Name=David (DD)
+Exec=/bin/sh -c "cd /TFC_PROJECT_ROOT && exec ./venv/bin/python3 ./tfc-local-test.py -p 4 --user=David -d"
+
+[Desktop Action Erin]
+Name=Erin
+Exec=/bin/sh -c "cd /TFC_PROJECT_ROOT && exec ./venv/bin/python3 ./tfc-local-test.py -p 5 --user=Erin"
+
+[Desktop Action Erin-DD]
+Name=Erin (DD)
+Exec=/bin/sh -c "cd /TFC_PROJECT_ROOT && exec ./venv/bin/python3 ./tfc-local-test.py -p 5 --user=Erin -d"
+
+[Desktop Action Frank]
+Name=Frank
+Exec=/bin/sh -c "cd /TFC_PROJECT_ROOT && exec ./venv/bin/python3 ./tfc-local-test.py -p 6 --user=Frank"
+
+[Desktop Action Frank-DD]
+Name=Frank (DD)
+Exec=/bin/sh -c "cd /TFC_PROJECT_ROOT && exec ./venv/bin/python3 ./tfc-local-test.py -p 6 --user=Frank -d"

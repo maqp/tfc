@@ -3,28 +3,33 @@
 
 """
 TFC - Onion-routed, endpoint secure messaging system
-Copyright (C) 2013-2026  Markus Ottela
+Copyright (C) 2013-2027  Markus Ottela
 
 This file is part of TFC.
+
 TFC is free software: you can redistribute it and/or modify it under the terms
 of the GNU General Public License as published by the Free Software Foundation,
-either version 3 of the License, or (at your option) any later version. TFC is
-distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
-even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
-See the GNU General Public License for more details. You should have received a
-copy of the GNU General Public License along with TFC. If not, see
-<https://www.gnu.org/licenses/>.
+either version 3 of the License, or (at your option) any later version.
+
+TFC is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
+without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR
+PURPOSE. See the GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with TFC. If not, see <https://www.gnu.org/licenses/>.
 """
 
 import base64
+import binascii
 import hashlib
 import struct
 import zlib
 
 from datetime import datetime
-from typing import TYPE_CHECKING
+from typing import overload, TYPE_CHECKING
 
-from src.common.statics import B58Literals, CryptoVarLength, FieldLength, B58Alphabet
+from src.common.statics import B32Alphabet, B58Alphabet, B58Literals, CompoundFieldLength, CryptoVarLength, FieldLength, PublicKeyEncoding
+from src.common.types_custom import BytesMsgTimestamp
 from src.common.utils.validators import validate_bytes
 
 if TYPE_CHECKING:
@@ -104,16 +109,20 @@ def sha256d(message: bytes) -> bytes:
     ).digest()
 
 
-def b58encode(byte_string: bytes, public_key: bool = False) -> str:
+def b58encode(byte_string      : bytes,
+              public_key       : bool  = False,
+              *,
+              checksum_context : bytes = b'',
+              ) -> str:
     """Encode byte string to check-summed Base58 string.
 
     This format is exactly the same as Bitcoin's Wallet Import Format
     (WIF) for mainnet and testnet addresses.
         https://en.bitcoin.it/wiki/Wallet_import_format
     """
-    net_id       = B58Literals.TESTNET_HEADER.value if public_key else B58Literals.MAINNET_HEADER.value
-    byte_string  = net_id + byte_string
-    byte_string += sha256d(byte_string)[:FieldLength.B58_CHECKSUM]
+    net_id      = bytes(B58Literals.TESTNET_HEADER if public_key else B58Literals.MAINNET_HEADER)
+    byte_string = net_id + byte_string
+    byte_string += sha256d(checksum_context + byte_string)[:FieldLength.B58_CHECKSUM]
 
     original_len = len(byte_string)
     byte_string  = byte_string.lstrip(b'\x00')
@@ -132,17 +141,21 @@ def b58encode(byte_string: bytes, public_key: bool = False) -> str:
     return (encoded + (original_len - new_len) * B58Alphabet.B58_ALPHABET[0])[::-1]
 
 
-def b58decode(string: str, public_key: bool = False) -> bytes:
+def b58decode(string           : str,
+              public_key       : bool  = False,
+              *,
+              checksum_context : bytes = b'',
+              ) -> bytes:
     """Decode a Base58-encoded string and verify the checksum."""
-    net_id       = B58Literals.TESTNET_HEADER.value if public_key else B58Literals.MAINNET_HEADER.value
-    checksum_len = FieldLength.B58_CHECKSUM.value
+    net_id       = bytes(B58Literals.TESTNET_HEADER if public_key else B58Literals.MAINNET_HEADER)
+    checksum_len = FieldLength.B58_CHECKSUM
     orig_len     = len(string)
-    string       = string.lstrip(B58Alphabet.B58_ALPHABET.value[0])
+    string       = string.lstrip(B58Alphabet.B58_ALPHABET[0])
     new_len      = len(string)
 
     p, acc = 1, 0
     for c in string[::-1]:
-        acc += p * B58Alphabet.B58_ALPHABET.B58_ALPHABET.value.index(c)
+        acc += p * B58Alphabet.B58_ALPHABET.B58_ALPHABET.index(c)
         p   *= 58
 
     decoded = []
@@ -152,7 +165,7 @@ def b58decode(string: str, public_key: bool = False) -> bytes:
 
     decoded_ = (bytes(decoded) + (orig_len - new_len) * b'\x00')[::-1]  # type: bytes|list[int]
 
-    if sha256d(bytes(decoded_[:-checksum_len]))[:checksum_len] != decoded_[-checksum_len:]:
+    if sha256d(checksum_context + bytes(decoded_[:-checksum_len]))[:checksum_len] != decoded_[-checksum_len:]:
         raise ValueError
 
     if decoded_[:len(net_id)] != net_id:
@@ -162,16 +175,294 @@ def b58decode(string: str, public_key: bool = False) -> bytes:
 
 
 # ┌───────────────────────────────────────────────────────────────────────────┐
-# │                                   Base85                                  │
+# │                            Base32 / checked                               │
 # └───────────────────────────────────────────────────────────────────────────┘
 
-def b85encode(data: bytes) -> str:
-    """Encode byte string with base85.
+def b32encode(byte_string      : bytes,
+              public_key       : bool = False,
+              *,
+              checksum_context : bytes = b'',
+              ) -> str:
+    """Encode byte string to check-summed Base32 without padding."""
+    net_id      = bytes(B58Literals.TESTNET_HEADER if public_key else B58Literals.MAINNET_HEADER)
+    byte_string = net_id + byte_string
+    byte_string += sha256d(checksum_context + byte_string)[:FieldLength.B58_CHECKSUM]
+    return base64.b32encode(byte_string).decode().rstrip('=').lower()
 
-    The encoding is slightly more inefficient, but allows variable
-    length transmissions when used together with a delimiter char.
-    """
-    return base64.b85encode(data).decode()
+
+def b32decode(string           : str,
+              public_key       : bool = False,
+              *,
+              checksum_context : bytes = b'',
+              ) -> bytes:
+    """Decode compact ASCII Base32 text and verify its checksum."""
+    if not string.isascii():
+        raise ValueError('Base32 text must be ASCII.')
+
+    net_id       = bytes(B58Literals.TESTNET_HEADER if public_key else B58Literals.MAINNET_HEADER)
+    checksum_len = FieldLength.B58_CHECKSUM
+    base32_text  = string + '=' * ((8 - len(string) % 8) % 8)
+    try:
+        decoded = base64.b32decode(base32_text, casefold=True)
+    except binascii.Error as e:
+        raise ValueError from e
+
+    if sha256d(checksum_context + decoded[:-checksum_len])[:checksum_len] != decoded[-checksum_len:]:
+        raise ValueError
+
+    if decoded[:len(net_id)] != net_id:
+        raise ValueError
+
+    return decoded[len(net_id):-checksum_len]
+
+
+def public_key_checksum_context(key_owner_address     : str,
+                                key_recipient_address : str,
+                                ) -> bytes:
+    """Return ordered Onion-address input for a manually transferred key checksum."""
+    expected_length = FieldLength.ONION_ADDRESS
+    if (len(key_owner_address) != expected_length
+            or len(key_recipient_address) != expected_length):
+        raise ValueError('Public-key checksum addresses must be full Onion Addresses.')
+    try:
+        return key_owner_address.encode('ascii') + key_recipient_address.encode('ascii')
+    except UnicodeEncodeError as exc:
+        raise ValueError('Public-key checksum addresses must be ASCII Onion Addresses.') from exc
+
+
+def encode_bound_public_key(public_key            : bytes,
+                            encoding              : bytes,
+                            key_owner_address     : str,
+                            key_recipient_address : str,
+                            ) -> str:
+    """Encode a public key whose checksum is valid only for one ordered address pair."""
+    context = public_key_checksum_context(key_owner_address, key_recipient_address)
+    if encoding == PublicKeyEncoding.BASE32:
+        return b32encode(public_key, public_key=True, checksum_context=context)
+    if encoding == PublicKeyEncoding.BASE58:
+        return b58encode(public_key, public_key=True, checksum_context=context)
+    raise ValueError('Unsupported public-key encoding.')
+
+
+def decode_bound_public_key(public_key            : str,
+                            encoding              : bytes,
+                            key_owner_address     : str,
+                            key_recipient_address : str,
+                            ) -> bytes:
+    """Decode a complete hybrid public key for the ordered address pair."""
+    if len(public_key) != bound_public_key_encoded_length(encoding):
+        raise ValueError('Invalid public key length.')
+
+    alphabet: str
+    if encoding == PublicKeyEncoding.BASE32:
+        alphabet = B32Alphabet.B32_ALPHABET
+        decode   = b32decode
+    else:
+        alphabet = B58Alphabet.B58_ALPHABET
+        decode   = b58decode
+
+    if not set(public_key).issubset(alphabet):
+        raise ValueError('Invalid public key characters.')
+
+    context = public_key_checksum_context(key_owner_address, key_recipient_address)
+    decoded = decode(public_key, public_key=True, checksum_context=context)
+    if len(decoded) != CryptoVarLength.HYBRID_PUBLIC_KEY:
+        raise ValueError('Invalid decoded public key length.')
+    return decoded
+
+
+# ┌───────────────────────────────────────────────────────────────────────────┐
+# │                       Bound Public-Key Input                              │
+# └───────────────────────────────────────────────────────────────────────────┘
+
+def filter_bound_public_key_text(public_key : str,
+                                 encoding   : bytes,
+                                 ) -> str:
+    """Return public-key input filtered for one supported manual encoding."""
+    if encoding == PublicKeyEncoding.BASE32:
+        alphabet      = B32Alphabet.B32_ALPHABET
+        allowed_chars = set(alphabet + alphabet.upper())
+        return ''.join(char for char in public_key if char in allowed_chars).lower()
+
+    elif encoding == PublicKeyEncoding.BASE58:
+        allowed_chars = set(B58Alphabet.B58_ALPHABET)
+        return ''.join(char for char in public_key if char in allowed_chars)
+
+    raise ValueError('Unsupported public-key encoding.')
+
+
+def bound_public_key_encoded_length(encoding: bytes) -> int:
+    """Return the encoded hybrid public-key length for a supported encoding."""
+    if encoding == PublicKeyEncoding.BASE32: return CryptoVarLength.ENCODED_B32_HYBRID_PUB_KEY
+    if encoding == PublicKeyEncoding.BASE58: return CryptoVarLength.ENCODED_B58_HYBRID_PUB_KEY
+    raise ValueError('Unsupported public-key encoding.')
+
+
+def convert_bound_public_key_text(public_key            : str,
+                                  source_encoding       : bytes,
+                                  target_encoding       : bytes,
+                                  key_owner_address     : str,
+                                  key_recipient_address : str,
+                                  ) -> str:
+    """Convert a complete bound public key or its deterministic checked prefix."""
+    if len(public_key) > bound_public_key_encoded_length(source_encoding):
+        return ''
+
+    filtered_key = filter_bound_public_key_text(public_key, source_encoding)
+    if not filtered_key:
+        return ''
+
+    # Convert a complete, address-bound key exactly when its checksum is valid.
+    try:
+        raw_key = decode_bound_public_key(filtered_key,
+                                          source_encoding,
+                                          key_owner_address,
+                                          key_recipient_address)
+    except ValueError:
+        raw_key = None
+    if raw_key is not None:
+        return encode_bound_public_key(raw_key,
+                                       target_encoding,
+                                       key_owner_address,
+                                       key_recipient_address)
+
+    # Preserve only bytes determined by the typed prefix; discard ambiguous input.
+    if source_encoding == PublicKeyEncoding.BASE32:
+        checked_prefix = _checked_prefix_from_base32_prefix(filtered_key)
+    else:
+        checked_prefix = _checked_prefix_from_base58_prefix(filtered_key)
+
+    if not checked_prefix.startswith(bytes(B58Literals.TESTNET_HEADER)):
+        return ''
+
+    if target_encoding == PublicKeyEncoding.BASE32:
+        return _base32_prefix_from_checked_prefix(checked_prefix)
+    if target_encoding == PublicKeyEncoding.BASE58:
+        return _base58_prefix_from_checked_prefix(checked_prefix)
+    raise ValueError('Unsupported public-key encoding.')
+
+
+def _checked_public_key_length() -> int:
+    """Return bytes in the checked public-key encoding payload."""
+    return (len(B58Literals.TESTNET_HEADER.value)
+            + CryptoVarLength.HYBRID_PUBLIC_KEY
+            + FieldLength.B58_CHECKSUM)
+
+
+def _checked_prefix_from_base58_prefix(public_key: str) -> bytes:
+    """Return checked bytes fixed by a Base58 public-key prefix."""
+    total_chars = CryptoVarLength.ENCODED_B58_HYBRID_PUB_KEY
+    prefix      = public_key[:total_chars]
+    if not prefix:
+        return b''
+
+    # Bound the possible checked-byte values represented by the unfinished suffix.
+    suffix_chars = total_chars - len(prefix)
+    prefix_value = _base58_value(prefix)
+    suffix_span  = 58 ** suffix_chars
+    min_value    = prefix_value * suffix_span
+    max_value    = min(min_value + suffix_span - 1, (1 << (8 * _checked_public_key_length())) - 1)
+    if min_value > max_value:
+        return b''
+
+    # Only the common byte prefix is guaranteed by every possible completion.
+    min_bytes: bytes = min_value.to_bytes(_checked_public_key_length())
+    max_bytes: bytes = max_value.to_bytes(_checked_public_key_length())
+    return _common_prefix(min_bytes, max_bytes)
+
+
+def _checked_prefix_from_base32_prefix(public_key: str) -> bytes:
+    """Return checked bytes fixed by a Base32 public-key prefix."""
+    alphabet       = B32Alphabet.B32_ALPHABET
+    bit_buffer     = 0
+    bit_count      = 0
+    checked_prefix = bytearray()
+
+    # Emit complete bytes while retaining unfinished Base32 bits as ambiguous.
+    for char in public_key:
+        bit_buffer = (bit_buffer << 5) | alphabet.index(char)
+        bit_count += 5
+        while bit_count >= 8:
+            bit_count -= 8
+            checked_prefix.append((bit_buffer >> bit_count) & 0xff)
+            bit_buffer &= (1 << bit_count) - 1
+
+    return bytes(checked_prefix)
+
+
+def _base58_prefix_from_checked_prefix(checked_prefix: bytes) -> str:
+    """Return Base58 characters fixed by a checked byte prefix."""
+    checked_prefix = checked_prefix[:_checked_public_key_length()]
+    if not checked_prefix:
+        return ''
+
+    # Compare the lowest and highest possible checked-byte completions.
+    suffix_length = _checked_public_key_length() - len(checked_prefix)
+    min_bytes     = checked_prefix + bytes(suffix_length)
+    max_bytes     = checked_prefix + (b'\xff' * suffix_length)
+    return _common_prefix(_base58_encode_checked_bytes(min_bytes),
+                          _base58_encode_checked_bytes(max_bytes))
+
+
+def _base32_prefix_from_checked_prefix(checked_prefix: bytes) -> str:
+    """Return Base32 characters fixed by a checked byte prefix."""
+    alphabet   = B32Alphabet.B32_ALPHABET
+    bit_buffer = 0
+    bit_count  = 0
+    public_key = []
+
+    # Emit each complete Base32 symbol fixed by the available checked bytes.
+    for byte in checked_prefix:
+        bit_buffer = (bit_buffer << 8) | byte
+        bit_count += 8
+        while bit_count >= 5:
+            bit_count -= 5
+            public_key.append(alphabet[(bit_buffer >> bit_count) & 31])
+            bit_buffer &= (1 << bit_count) - 1
+
+    return ''.join(public_key)
+
+
+def _base58_value(public_key: str) -> int:
+    """Return the integer value of a Base58 string."""
+    alphabet = B58Alphabet.B58_ALPHABET
+    value    = 0
+    for char in public_key:
+        value = value * 58 + alphabet.index(char)
+    return value
+
+
+def _base58_encode_checked_bytes(checked_bytes: bytes) -> str:
+    """Encode checked bytes as Base58 without adding another checksum."""
+    alphabet   = B58Alphabet.B58_ALPHABET
+    zero_count = len(checked_bytes) - len(checked_bytes.lstrip(b'\x00'))
+    value      = int.from_bytes(checked_bytes)
+    encoded    = ''
+    while value > 0:
+        value, remainder = divmod(value, 58)
+        encoded = alphabet[remainder] + encoded
+
+    return (alphabet[0] * zero_count) + encoded
+
+
+@overload
+def _common_prefix(first: bytes, second: bytes) -> bytes:
+    ...
+
+
+@overload
+def _common_prefix(first: str, second: str) -> str:
+    ...
+
+
+def _common_prefix(first: bytes | str, second: bytes | str) -> bytes | str:
+    """Return the common prefix of two byte strings or strings."""
+    prefix_length = 0
+    for left, right in zip(first, second):
+        if left != right:
+            break
+        prefix_length += 1
+    return first[:prefix_length]
 
 
 # ┌───────────────────────────────────────────────────────────────────────────┐
@@ -234,7 +525,7 @@ def unicode_padding(string: str) -> str:
     if len(string) >= CryptoVarLength.PADDING:
         raise CriticalError('Invalid input size.')
 
-    length  = CryptoVarLength.PADDING - (len(string) % CryptoVarLength.PADDING)
+    length = CryptoVarLength.PADDING - (len(string) % CryptoVarLength.PADDING)
     string += length * chr(length)
 
     if len(string) != CryptoVarLength.PADDING:  # pragma: no cover
@@ -273,6 +564,11 @@ def ts_to_bytes(ts: datetime) -> bytes:
     return int_to_bytes(int(ts.strftime('%Y%m%d%H%M%S%f')[:-4]))
 
 
+def timestamp_to_bytes(timestamp: datetime) -> BytesMsgTimestamp:
+    """Encode Unix epoch seconds as the four-byte log timestamp."""
+    return BytesMsgTimestamp(struct.pack('<L', int(timestamp.timestamp())))
+
+
 def bytes_to_timestamp(byte_string: bytes) -> datetime:
     """Covert 4-byte byte string to datetime object."""
     return datetime.fromtimestamp(struct.unpack('<L', byte_string)[0])
@@ -282,17 +578,21 @@ def bytes_to_timestamp(byte_string: bytes) -> datetime:
 # │                            Data (de)compression                           │
 # └───────────────────────────────────────────────────────────────────────────┘
 
-def decompress(data        : bytes,  # Data to be decompressed
-               max_size_mb : int     # The maximum size of decompressed data.
-               ) -> bytes:           # Decompressed data
+def decompress(data        : bytes,
+               max_size_mb : int,
+               *,
+               is_msg      : bool = False,
+               ) -> bytes:
     """Decompress received data.
 
-    The decompressed data has a maximum size, designed to prevent zip
-    bombs from filling the drive of an unsuspecting user.
+    The decompressed files and messages have their own maximum sizes, designed
+    to prevent zip bombs from filling the RAM/drive of an unsuspecting user.
     """
     from src.common.exceptions import SoftError  # Avoid circular import
 
     max_size = max_size_mb * 1_000_000
+    if is_msg:
+        max_size = min(max_size, CompoundFieldLength.ASSEMBLED_MESSAGE_MAX)
 
     dec = zlib.decompressobj()
 
